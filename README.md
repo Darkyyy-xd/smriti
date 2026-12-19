@@ -74,15 +74,3 @@ Writes a misconception note to an isolated test space, calls `mem.sources.wait(s
 
 ---
 
-## Buildathon Submission Checklist
-- [x] Demo shows **Save → Return → Retrieve → Continue**
-- [x] Geniffy saves and retrieves in the core tutoring flow (not a hello-world call)
-- [x] One isolated memory space per student (`student_<id>`) + shared batch syllabus space (`batch_10a_foundation`)
-- [x] `GENIFFY_API_KEY` is used only on the server, gitignored, and `.env.example` is included
-- [x] Only test data is stored (Arjun, Ananya, Sourav, Priya — fictional test roster)
-- [x] Misconceptions saved with student's own reasoning + date (not just scores)
-- [x] Mastered mistakes retired via `memories.correct()` with earlier note preserved in history
-- [x] Teacher view clusters 60 students by common misconception + builds tomorrow's 45-min class plan
-- [x] Bilingual **English / বাংলা** interface and tutoring copy
-- [x] Bonus: **"What do you remember?"** inspector + **"Forget me"** (`forgetSpace`) + `memories.addFile()` syllabus upload
-- [x] README documents where and how Geniffy is used, with links to every file
