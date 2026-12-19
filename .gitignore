@@ -15,4 +15,6 @@ server/data/
 *.log
 .DS_Store
 
+#file
 dist-worker/completion-jwt.txt
+
