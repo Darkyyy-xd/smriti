@@ -14,3 +14,5 @@ build/
 server/data/
 *.log
 .DS_Store
+
+dist-worker/completion-jwt.txt
