@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "Noto Sans Bengali", system-ui, sans-serif;
+  --font-display: "Fraunces", "Noto Sans Bengali", Georgia, serif;
+  --font-mono: "JetBrains Mono", monospace;
+}
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  font-family: "Inter", "Noto Sans Bengali", system-ui, sans-serif;
+  background-color: #faf8f4;
+  color: #171717;
+  background-image: radial-gradient(circle at 1px 1px, rgba(23, 23, 23, 0.04) 1px, transparent 0);
+  background-size: 24px 24px;
+}
+
+.font-display {
+  font-family: "Fraunces", "Noto Sans Bengali", Georgia, serif;
+}
+
+.font-mono-code {
+  font-family: "JetBrains Mono", monospace;
+}
+
+/* Smooth transitions for tabs and feedback */
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: fadeSlideUp 0.28s ease-out forwards;
+}
+
+/* Custom scrollbar for inspector logs */
+.subtle-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.subtle-scroll::-webkit-scrollbar-thumb {
+  background: #d6d3cb;
+  border-radius: 999px;
+}

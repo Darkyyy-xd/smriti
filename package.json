@@ -1,0 +1,38 @@
+{
+  "name": "smrititutor-buildathon-ps03",
+  "version": "1.0.0",
+  "description": "SmritiTutor (স্মৃতি) — Adaptive Tutoring from Past Mistakes (Studio1 Buildathon 2026 · PS-03) powered by Geniffy memory.",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch server/index.ts & vite",
+    "dev:server": "tsx watch server/index.ts",
+    "dev:client": "vite",
+    "build": "tsc --noEmit && vite build && tsc -p tsconfig.server.json",
+    "start": "node dist-server/index.js",
+    "test:memory": "tsx server/test-memory.ts"
+  },
+  "dependencies": {
+    "cors": "^2.8.6",
+    "dotenv": "^17.3.1",
+    "express": "^5.2.1",
+    "geniffy": "^0.9.0",
+    "lucide-react": "^1.0.0",
+    "multer": "^2.1.1",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/multer": "^2.1.0",
+    "@types/node": "^25.5.0",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.1",
+    "tailwindcss": "^4.2.2",
+    "@tailwindcss/vite": "^4.2.2",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.0.1"
+  }
+}

@@ -1,0 +1,30 @@
+WBBSE Madhyamik & WBJEE Foundation — Batch 10A Shared Syllabus Notes
+===================================================================
+Module 1: Fractions & Rational Expressions (ভগ্নাংশ ও মূলদ রাশি)
+- Core rule: To add or subtract fractions a/b + c/d, NEVER add denominators directly (b + d is wrong).
+- Always find the Least Common Multiple (LCM / ল.সা.গু.) of b and d, convert to equivalent fractions, then add numerators: (ad + bc) / bd.
+- Common exam trap: Adding 1/2 + 1/3 as 2/5. Visual check: 1/2 = 0.5 and 1/3 ≈ 0.33, so the sum must be ≈ 0.83 (> 1/2), whereas 2/5 = 0.40 (< 1/2)!
+- WBJEE tip: Apply the same common-denominator discipline to algebraic fractions like 1/(x+1) + 1/(x+2).
+
+Module 2: Algebra — Expanding Binomials (বীজগণিত — বর্গের সূত্র)
+- Core rule: (a + b)^2 = a^2 + 2ab + b^2. Never drop the cross-term 2ab ("freshman's dream" fallacy).
+- Sign trap with brackets: -(x - 3) = -x + 3. Distribute the negative sign to every term inside the parentheses.
+- Area model verification: Split a square of side (a+b) into a^2, b^2, and two ab rectangles.
+
+Module 3: Linear Equations (রৈখিক সমীকরণ)
+- Core rule: Transposing a term across '=' flips its operation (+ becomes -, × becomes ÷).
+- Example: 3x + 5 = 20 -> 3x = 20 - 5 = 15 -> x = 5. Do NOT write 3x = 25.
+
+Module 4: Exponents & Powers (সূচকের নিয়ম)
+- Core rule: When multiplying equal bases, add exponents: a^m * a^n = a^(m+n).
+- When raising a power to a power, multiply exponents: (a^m)^n = a^(m*n).
+- Common trap: Treating 2^3 * 2^4 as 2^12 (multiplying exponents) or 4^7 (multiplying bases).
+
+Module 5: Ratios & Percentages (অনুপাত ও শতকরা)
+- Core rule: Percentage change always uses the ORIGINAL value as the denominator, not the new value.
+- Example: Increasing 100 by 20% gives 120; decreasing 120 by 20% gives 96 (NOT 100).
+
+Batch Policy:
+- Every student gets their own isolated Geniffy memory space (student_<id>).
+- This syllabus lives in a shared read-only batch space (batch_10a_foundation).
+- A misconception is marked mastered only after 2 consecutive correct explanations on different dates or follow-up questions.
