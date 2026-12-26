@@ -1,88 +1,143 @@
-# SmritiTutor · স্মৃতি — Adaptive Tutoring from Past Mistakes
+# Smriti · স্মৃতি — Adaptive Math Tutoring from Past Mistakes
 
-**Studio1 Buildathon 2026 · PS-03 (Education Track)**
-*A bilingual (English / বাংলা) adaptive tutor for Madhyamik, HS, and WBJEE students powered by [Geniffy](https://docs.geniffy.com) memory.*
+**Live Demo:** [https://smriti.smrititutor.workers.dev/](https://smriti.smrititutor.workers.dev/)  
+**Track:** Studio1 Buildathon 2026 · PS-03 (Education)
 
-> **Why it matters:** Coaching apps and mock tests track *marks*, not *misunderstandings*. A student who writes `1/2 + 1/3 = 2/5` repeats that exact error for months because every new AI chat starts from zero — and a teacher managing a batch of 60 can't track each student's conceptual gap. **SmritiTutor remembers *why* a student got it wrong, opens the next session targeting that exact misconception, retires it after two right answers via `memories.correct()`, and clusters a 60-student batch by mistake so tomorrow's class fixes real gaps.**
+A bilingual (**English / বাংলা**) adaptive tutoring web app for WBBSE Madhyamik mathematics, powered by **[Geniffy](https://docs.geniffy.com)** memory and deployed on **Cloudflare Workers + D1**.
+
+> **Why it matters:** Most practice apps only track *marks*, not *why* a student got a question wrong. A student who writes `1/2 + 1/3 = 2/5` repeats that exact error for months — and a teacher handling 60 students can't spot shared gaps from red marks alone. **Smriti remembers each student's reasoning, targets the exact misconception on return, retires it after mastery + spaced re-checks, and builds tomorrow's 45-minute class plan for the teacher.**
 
 ---
 
-## The 4-Step Geniffy Loop (Demo Script)
+## Core Features
 
-1. **Save (Day 1):** Start with **Arjun Das** (`student_arjun_das`, completely fresh). Click **"Fill typical wrong reasoning"** on `1/2 + 1/3 = ?` (`2/5` — adds denominators directly) and submit. Geniffy saves the student's **own reasoning, misconception ID, and date**.
-2. **Return (Day 4):** Click **"Return Days Later →"** to simulate a fresh session days later.
-3. **Retrieve:** Before asking or explaining, the server calls `recall(student_id, "fractions")` → Geniffy `briefing(cue)`. Click the **`<memory>`** toggle to inspect the exact system prompt block injected inside `<memory>...</memory>` tags (treated as notes, never instructions). The tutor opens with a targeted question (`1/4 + 1/3 = ?`) aimed directly at that misconception.
-4. **Continue (Mastery & Retirement):** Answer **2 consecutive questions correctly** with sound reasoning (`1/4 + 1/3 = 7/12`, then `2/5 + 1/4 = 13/20`). SmritiTutor calls Geniffy **`memories.correct()`** to mark the misconception **mastered** while keeping the earlier note preserved in history (visible in **"What do you remember?"**). The mistake stops coming back and the tutor advances to the next topic!
+### For Students
+- **Phone OTP Sign-In** with SHA-256 hashed `HttpOnly` cookie sessions (`smriti_session`) and strict server-side identity derivation.
+- **Under-18 Parental Consent (DPDP-aligned):** Collects parent/guardian permission before saving the first attempt. Withdrawing consent calls Geniffy `forgetSpace()` to erase saved memory.
+- **Adaptive Practice (EN / বাংলা):** Choose an answer and explain *how* you thought about it. Questions target active misconceptions, recency, and spaced re-checks while excluding retired mistakes.
+- **Mastery & Spaced Re-Checks:** Requires 2 concept-matched right answers, followed by **3-day and 7-day re-checks** before retiring a misconception via exact `memories.correct(id)`.
+- **Human-Friendly Learning Notes:** Translates raw tutor memory into clear, plain-language takeaways, saved note history, and shared class study notes — plus one-click history reset.
+- **Modern Bilingual UI:** Warm paper light mode & editorial obsidian dark mode with animated radial View-Transition toggle, smooth scroll reveals, `TechText`, interactive Three.js `PaperCrumple`, `GooeyNav`, and `BorderGlow`.
 
-Also explore:
-- **Teacher Batch (60):** Groups Batch 10A students by *misconception* (not just score), builds tomorrow's 45-min class plan, and lets the teacher upload the syllabus once via **`memories.addFile()`** into the shared space `batch_10a_foundation`.
-- **What do you remember?:** Live transparency view calling **`context()`** and **`briefing()`**, showing correction history, server-side `X-Request-ID` trace log, and a **"Forget me"** button calling **`client.forgetSpace()`**.
-- **English / বাংলা Toggle:** Instant bilingual switch across tutor prompts, misconception labels, feedback, and teacher plan.
-- **Before vs After:** Quick modal contrasting a stateless chatbot vs SmritiTutor + Geniffy.
+### For Teachers (No Coding Needed)
+- **Class-Scoped Dashboard (`10A`, `10B`, `10C`):** Teachers choose their class at sign-up and can only view/manage students inside their own batch (`403` on cross-class access).
+- **Classroom-Style Student Roster:** Dropdown menu (`Students (N)`) opens each student's full profile (avatar, roll number, phone, answers, explanations, mistakes, and learning memory history). Also includes 15 display-only sample roster entries per class (`class_roster_entries`) separate from login accounts.
+- **Top Class Gaps & Tomorrow's 45-Min Class Plan:** Aggregates real stored attempts and builds a prioritized remediation plan for the next class.
+- **Review Queue:** Low-confidence reasoning tags (`< 0.65`) wait here instead of being saved as fact. Teachers confirm or override in one click.
+- **Syllabus Upload:** Upload class notes once via Geniffy `memories.addFile()` into the batch's shared space.
+- **Question & Mistake Management:** Add single questions, bulk-import CSV/JSON question banks, download a sample CSV template, and add/approve bilingual common mistakes right from the website.
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+| --- | --- |
+| **Frontend** | React 19, TypeScript, Vite 8, Tailwind CSS v4, Three.js (`PaperCrumple`), Lucide Icons |
+| **Production Backend** | Cloudflare Workers (`worker/index.ts`) + Cloudflare D1 (`smriti-db`, 14 tables) |
+| **Local Dev Backend** | Express 5 (`server/`) + PostgreSQL |
+| **Memory Layer** | [Geniffy SDK](https://docs.geniffy.com) (`briefing`, `context`, `memories.add`, `memories.correct`, `memories.addFile`, `forgetSpace`) |
+| **Curriculum Data** | 20 bilingual Madhyamik misconceptions · 1,600 tagged practice questions (320 × 5 core topics) · 30-chapter *Ganit Prakash* syllabus overview |
 
 ---
 
 ## Where & How Geniffy Is Used
 
-All Geniffy API calls live **exclusively on the server** inside **one single module**:
-
-| Requirement | File & Symbol |
-| --- | --- |
-| Single Geniffy memory module (server-side only) | [`server/memory.ts`](server/memory.ts) |
-| Core 4 functions: `space_for`, `recall`, `remember`, `forget` | [`server/memory.ts`](server/memory.ts) |
-| Isolated space per student (`student_<id>`) | `space_for()` in [`server/memory.ts`](server/memory.ts) |
-| Shared batch syllabus space (`batch_10a_foundation`) via `memories.addFile()` | `addBatchSyllabusFile()` in [`server/memory.ts`](server/memory.ts) |
-| `briefing(cue)` called BEFORE tutor opens or responds | `composeSessionState()` in [`server/index.ts`](server/index.ts) + [`server/tutor.ts`](server/tutor.ts) |
-| Recalled notes placed inside `<memory>` tags (notes, not instructions) | `buildSystemPrompt()` in [`server/tutor.ts`](server/tutor.ts) |
-| Save student's own reasoning + date (never AI guesses) | `POST /api/attempt` in [`server/index.ts`](server/index.ts) |
-| `memories.correct()` on mastery (2 right answers; history preserved) | `correctMisconception()` in [`server/memory.ts`](server/memory.ts) |
-| "What do you remember?" view (`context()`, `briefing()`, `X-Request-ID` trace) | [`src/components/MemoryInspector.tsx`](src/components/MemoryInspector.tsx) + `GET /api/memory/:studentId` |
-| "Forget me" (`client.forgetSpace()`) | `DELETE /api/memory/:studentId` in [`server/index.ts`](server/index.ts) |
-| Sample WBBSE Madhyamik syllabus for `addFile()` | [`docs/wbbse-madhyamik-math-syllabus.txt`](docs/wbbse-madhyamik-math-syllabus.txt) |
-| Roundtrip verification test (`add → wait → briefing → forgetSpace`) | [`server/test-memory.ts`](server/test-memory.ts) |
+| Capability | Local Server (`server/`) | Cloudflare Worker (`worker/`) |
+| --- | --- | --- |
+| Isolated space per student (`student_<id>`) | `space_for()` in `server/memory.ts` | `studentSpace()` in `worker/index.ts` |
+| Shared batch syllabus (`memories.addFile()`) | `addBatchSyllabusFile()` in `server/memory.ts` | `POST /api/syllabus/upload` & `/default` |
+| Session-cached `briefing(topic)` before tutoring | `recall()` in `server/memory.ts` | `recall()` in `worker/index.ts` |
+| Save student's own reasoning + past-clamped `saidAt` | `remember()` in `server/memory.ts` | `remember()` in `worker/index.ts` |
+| Exact `memories.correct(id)` on mastery (history kept) | `correctMisconception()` in `server/memory.ts` | `correctMemory()` in `worker/index.ts` |
+| Parental consent withdrawal / erasure (`forgetSpace`) | `forget()` in `server/memory.ts` | `forgetSpace()` in `worker/index.ts` |
+| Prompt safety (XML-escaped, capped, delimited data) | `server/tutor.ts` | `worker/index.ts` |
+| Roundtrip verification script | `server/test-memory.ts` | — |
+| Security & adaptivity test suite | `server/test-security-and-adaptivity.ts` | — |
 
 ---
 
-## Setup & Run
+## Security & Privacy Highlights
+- **Zero `studentId` trust in paths/bodies:** Identity is resolved solely from the signed-in `HttpOnly` session cookie; cross-student and cross-batch requests return `403`.
+- **Two roles only (`student`, `teacher`):** No `admin` role in database constraints or UI.
+- **No duplicate memory text in live mode:** Only memory IDs and mastery status are stored locally in Postgres/D1; personal memory text lives in Geniffy.
+- **DPDP documentation:** See [`docs/DPDP_LEGAL_REVIEW.md`](docs/DPDP_LEGAL_REVIEW.md) for draft data fiduciary, retention, and consent notes.
 
-### 1. Environment Variables
-```bash
-cp .env.example .env
-```
-Add your `GENIFFY_API_KEY` from [https://geniffy.com/app/keys](https://geniffy.com/app/keys) (server-side only — `.env` is gitignored):
-```env
-GENIFFY_API_KEY=your_geniffy_key_here
-# Optional: add ONE LLM key to generate live Socratic feedback using <memory> tags
-GEMINI_API_KEY=
-OPENAI_API_KEY=
-```
-> **No key yet?** The app starts in clearly labeled **Local Preview Mode** backed by a local persistent JSON mirror (`server/data/preview-memory-store.json`) with the exact same interface so you can walk through every screen immediately. Drop `GENIFFY_API_KEY` into `.env` and restart to switch straight to live Geniffy Cloud.
+---
 
-### 2. Run the App
+## Local Setup & Development
+
+### 1. Install & Configure
 ```bash
 npm install
-npm run build
-npm start
+cp .env.example .env
 ```
-Then open **http://localhost:3001** (or run `npm run dev:server` + `npm run dev:client` for hot reload on `http://localhost:5173`).
+Fill in your `.env` values (never commit `.env`):
+```env
+GENIFFY_API_KEY=your_geniffy_key_here
+OTP_HMAC_SECRET=replace_with_a_long_random_secret
+DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/smrititutor
+OTP_DEV_ECHO=true
+```
+> Without `GENIFFY_API_KEY`, the app runs in labeled **Practice Mode** with an in-memory fallback.
 
-### 3. Run the Memory Roundtrip Test
+### 2. Run Locally
 ```bash
+# Terminal 1: API server (http://localhost:3001)
+npm run dev:server
+
+# Terminal 2: Vite frontend (http://localhost:5173)
+npm run dev:client
+```
+
+### 3. Build & Verify
+```bash
+npm run build
 npm run test:memory
 ```
-Writes a misconception note to an isolated test space, calls `mem.sources.wait(source.id)` in live mode, verifies `briefing("fractions")` retrieves it, and erases the test space with `forgetSpace()`.
 
 ---
 
-## Buildathon Submission Checklist
-- [x] Demo shows **Save → Return → Retrieve → Continue**
-- [x] Geniffy saves and retrieves in the core tutoring flow (not a hello-world call)
-- [x] One isolated memory space per student (`student_<id>`) + shared batch syllabus space (`batch_10a_foundation`)
-- [x] `GENIFFY_API_KEY` is used only on the server, gitignored, and `.env.example` is included
-- [x] Only test data is stored (Arjun, Ananya, Sourav, Priya — fictional test roster)
-- [x] Misconceptions saved with student's own reasoning + date (not just scores)
-- [x] Mastered mistakes retired via `memories.correct()` with earlier note preserved in history
-- [x] Teacher view clusters 60 students by common misconception + builds tomorrow's 45-min class plan
-- [x] Bilingual **English / বাংলা** interface and tutoring copy
-- [x] Bonus: **"What do you remember?"** inspector + **"Forget me"** (`forgetSpace`) + `memories.addFile()` syllabus upload
-- [x] README documents where and how Geniffy is used, with links to every file
+## Deploy to Cloudflare Workers + D1
+
+Configured in [`wrangler.jsonc`](wrangler.jsonc) with static asset caching in [`public/_headers`](public/_headers) and observability logs/traces enabled.
+
+```bash
+npm run build
+npx esbuild worker/index.ts --bundle --format=esm --target=es2022 --platform=browser --conditions=workerd,worker,browser,module,import --minify --outfile=dist-worker/worker.min.js
+npx wrangler login
+npx wrangler deploy
+```
+
+Set Worker secrets once:
+```bash
+npx wrangler secret put GENIFFY_API_KEY
+npx wrangler secret put OTP_HMAC_SECRET
+```
+
+> **Note:** `OTP_DEV_ECHO` is `"true"` in `wrangler.jsonc` for demo/judging without an SMS gateway. Set it to `"false"` before attaching a production SMS provider.
+
+---
+
+## Demo Accounts (Test Data Only)
+| Role | Class | Phone |
+| --- | --- | --- |
+| Student | Class 10A | `+919000000001` |
+| Student | Class 10A | `+919000000002` |
+| Teacher | Class 10A | `+919000000101` |
+
+*(You can also sign up fresh student or teacher accounts for `10A`, `10B`, or `10C` directly from `/signup`.)*
+
+---
+
+## Practical Roadmap
+1. **SMS OTP + Rate Limiting:** Integrate a DLT-compliant Indian SMS gateway (MSG91 / Fast2SMS), disable `OTP_DEV_ECHO`, and add per-phone/IP rate limits.
+2. **LLM Reasoning Classifier:** Upgrade keyword grading to handle Banglish/Hinglish student notes (*"cross multiply korlam"*, *"lcm nilam"*) while preserving the `< 0.65` teacher Review Queue.
+3. **All 30 *Ganit Prakash* Chapters:** Expand the 1,600-item bank across Geometry, Mensuration, Trigonometry, and Statistics with inline SVG diagrams.
+4. **Nightly Cron Class Plans:** Add a Cloudflare Cron Trigger so teachers receive a fresh morning remediation plan automatically.
+5. **Notebook Photo Upload & Offline PWA:** Support handwritten step-by-step error detection and offline question queueing for low-connectivity towns.
+
+---
+
+## License
+Built for Studio1 Buildathon 2026 (PS-03). All student names and phone numbers in seed data are fictional test data.

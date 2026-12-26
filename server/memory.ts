@@ -3,28 +3,25 @@
  * -------------------------------------------------------------------------
  * THE ONLY FILE IN THIS PROJECT THAT TALKS TO GENIFFY (server-side only).
  *
- * Follows Buildathon 2026 integration rules:
- * - Reads GENIFFY_API_KEY strictly from server environment (never exposed to browser)
- * - One shared Geniffy client per process
- * - Isolated space per student: student_<id>
- * - Shared syllabus space per batch: batch_10a_foundation
- * - Exports the 4 core functions: space_for, recall, remember, forget
- * - Also provides PS-03 helpers: correctMisconception, addBatchSyllabusFile,
- *   getMemoryContext, listMemoryItems, waitForSource
- * - Logs X-Request-ID on errors and calls
- * - When GENIFFY_API_KEY is missing, clearly operates in "preview" mode using
- *   a local persistent JSON mirror so the app can still be explored transparently.
+ * Security & correctness invariants:
+ * - Reads GENIFFY_API_KEY strictly from server env (never exposed to browser)
+ * - Derives Geniffy space strictly from server-verified userId/batchId
+ * - NO local JSON files (server/data/*.json removed completely)
+ * - NO local mirror of memory text in live mode (only IDs, op, status, latency)
+ * - correctMisconception() corrects the EXACT stored Geniffy memory ID
+ *   (or resolves it strictly by exact source.id — never by fuzzy topic/word match!)
+ * - Per-session briefing cache + per-topic syllabus cache cut calls per answer
+ *   from 4–7 down to 1 (or 2 when correcting a retired misconception).
  */
 
-import fs from 'node:fs';
-import path from 'node:path';
 import crypto from 'node:crypto';
 import { Geniffy, GeniffyError, type Memory, type Source } from 'geniffy';
-import { BATCH_SPACE_ID } from './curriculum.js';
+import { getDb } from './db.js';
+import { DEFAULT_BATCH_ID } from './taxonomy.js';
 
 export type MemoryMode = 'live' | 'preview';
 
-export interface StoredMemoryRecord {
+export interface MemoryItemView {
   id: string;
   numericId?: number;
   text: string;
@@ -32,8 +29,6 @@ export interface StoredMemoryRecord {
   status: 'active' | 'corrected' | 'superseded';
   topic?: string;
   misconceptionId?: string;
-  replacedBy?: string;
-  previousText?: string;
   sourceId?: string;
   kind: 'attempt' | 'misconception' | 'mastered' | 'syllabus' | 'note';
 }
@@ -55,18 +50,9 @@ export interface MemoryLogEntry {
   latencyMs: number;
 }
 
-interface PreviewStoreShape {
-  spaces: Record<string, StoredMemoryRecord[]>;
-  files: Record<string, { filename: string; text: string; uploadedAt: string; sourceId: string }>;
-}
-
-const PREVIEW_DIR = path.join(process.cwd(), 'server', 'data');
-const PREVIEW_FILE = path.join(PREVIEW_DIR, 'preview-memory-store.json');
-
 const HAS_LIVE_KEY = Boolean(process.env.GENIFFY_API_KEY && process.env.GENIFFY_API_KEY.trim().length > 0);
 const MODE: MemoryMode = HAS_LIVE_KEY ? 'live' : 'preview';
 
-// One shared Geniffy client per process (never call memory methods directly on it).
 const client: Geniffy | null = HAS_LIVE_KEY
   ? new Geniffy({
       apiKey: process.env.GENIFFY_API_KEY,
@@ -74,39 +60,47 @@ const client: Geniffy | null = HAS_LIVE_KEY
     })
   : null;
 
-// In-memory ring buffer of recent Geniffy API operations for the "What do you remember?" inspector.
-const apiLogs: MemoryLogEntry[] = [];
+// --- Caches to cut Geniffy calls per answer ---
+// Briefing cached per session (key: `${sessionKey}:${cue}`), TTL 15 min
+const BRIEFING_TTL_MS = 15 * 60 * 1000;
+const briefingCache = new Map<string, { text: string; requestId: string; expiresAt: number }>();
 
-function recordLog(entry: MemoryLogEntry): void {
-  apiLogs.unshift(entry);
-  if (apiLogs.length > 60) apiLogs.length = 60;
+// Syllabus context cached once per batch+topic (invalidated when teacher uploads new syllabus)
+const SYLLABUS_TTL_MS = 60 * 60 * 1000;
+const syllabusContextCache = new Map<string, { text: string; expiresAt: number }>();
+
+// Volatile in-memory preview store used ONLY when GENIFFY_API_KEY is absent (never persisted to disk).
+interface PreviewMemoryEntry {
+  id: string;
+  numericId: number;
+  text: string;
+  createdAt: string;
+  status: 'active' | 'superseded';
+  topic?: string;
+  misconceptionId?: string;
+  sourceId: string;
+  kind: MemoryItemView['kind'];
 }
+let previewSeq = 1000;
+const previewSpaces = new Map<string, PreviewMemoryEntry[]>();
+const previewSyllabusText = new Map<string, { filename: string; text: string; uploadedAt: string; sourceId: string }>();
 
 function makeRequestId(prefix = 'req'): string {
   return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
 }
 
-function ensurePreviewStore(): PreviewStoreShape {
-  if (!fs.existsSync(PREVIEW_DIR)) {
-    fs.mkdirSync(PREVIEW_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(PREVIEW_FILE)) {
-    const empty: PreviewStoreShape = { spaces: {}, files: {} };
-    fs.writeFileSync(PREVIEW_FILE, JSON.stringify(empty, null, 2), 'utf-8');
-    return empty;
-  }
+async function recordAuditLog(entry: MemoryLogEntry): Promise<void> {
+  // Never store raw memory text in the audit log — only op, space, requestId, summary of IDs/counts, latency.
   try {
-    return JSON.parse(fs.readFileSync(PREVIEW_FILE, 'utf-8')) as PreviewStoreShape;
+    const db = getDb();
+    await db.query(
+      `INSERT INTO memory_audit_log (space, op, request_id, summary, mode, latency_ms)
+       VALUES ($1,$2,$3,$4,$5,$6)`,
+      [entry.space, entry.op, entry.requestId, entry.summary, entry.mode, entry.latencyMs]
+    );
   } catch {
-    return { spaces: {}, files: {} };
+    // Non-fatal in smoke tests without DB initialized
   }
-}
-
-function savePreviewStore(store: PreviewStoreShape): void {
-  if (!fs.existsSync(PREVIEW_DIR)) {
-    fs.mkdirSync(PREVIEW_DIR, { recursive: true });
-  }
-  fs.writeFileSync(PREVIEW_FILE, JSON.stringify(store, null, 2), 'utf-8');
 }
 
 function logGeniffyError(op: string, space: string, err: unknown): never {
@@ -114,7 +108,9 @@ function logGeniffyError(op: string, space: string, err: unknown): never {
     console.error(
       `[Geniffy ERROR] op=${op} space=${space} status=${err.status} code=${err.code} X-Request-ID=${err.requestId || 'none'} msg=${err.message}`
     );
-    throw new Error(`Geniffy ${op} failed (${err.status ?? 'network'}) [X-Request-ID: ${err.requestId ?? 'n/a'}]: ${err.message}`);
+    throw new Error(
+      `Geniffy ${op} failed (${err.status ?? 'network'}) [X-Request-ID: ${err.requestId ?? 'n/a'}]: ${err.message}`
+    );
   }
   console.error(`[Geniffy ERROR] op=${op} space=${space}`, err);
   throw err instanceof Error ? err : new Error(String(err));
@@ -124,107 +120,158 @@ export function getMemoryMode(): MemoryMode {
   return MODE;
 }
 
-export function getMemoryLogs(spaceFilter?: string): MemoryLogEntry[] {
-  if (!spaceFilter) return apiLogs.slice(0, 30);
-  return apiLogs.filter((l) => l.space === spaceFilter || l.space === BATCH_SPACE_ID).slice(0, 30);
+export async function getMemoryLogs(spaceFilter: string): Promise<MemoryLogEntry[]> {
+  try {
+    const db = getDb();
+    const res = await db.query<{
+      created_at: Date;
+      op: MemoryLogEntry['op'];
+      space: string;
+      request_id: string;
+      summary: string;
+      mode: MemoryMode;
+      latency_ms: number;
+    }>(
+      `SELECT created_at, op, space, request_id, summary, mode, latency_ms
+       FROM memory_audit_log
+       WHERE space = $1
+       ORDER BY created_at DESC
+       LIMIT 30`,
+      [spaceFilter]
+    );
+    return res.rows.map((r) => ({
+      timestamp: r.created_at.toISOString(),
+      op: r.op,
+      space: r.space,
+      requestId: r.request_id,
+      summary: r.summary,
+      mode: r.mode,
+      latencyMs: r.latency_ms,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 /**
  * Core Buildathon Function #1: space_for
- * Returns the bound Geniffy client scoped strictly to one student's isolated space.
+ * Returns the bound Geniffy client scoped strictly to one student's isolated space (or batch space).
  */
-export function space_for(user_id: string) {
-  const spaceName = user_id.startsWith('batch_') ? user_id : `student_${user_id}`;
+export function space_for(idOrBatch: string) {
+  const spaceName = idOrBatch.startsWith('batch_') ? idOrBatch : `student_${idOrBatch}`;
   return {
     spaceName,
     client: client ? client.space(spaceName) : null,
   };
 }
 
+export function invalidateSessionBriefing(userId: string): void {
+  const prefix = `${userId}:`;
+  for (const key of briefingCache.keys()) {
+    if (key.startsWith(prefix)) briefingCache.delete(key);
+  }
+}
+
+export function invalidateSyllabusCache(batchId?: string): void {
+  if (!batchId) {
+    syllabusContextCache.clear();
+    return;
+  }
+  const prefix = `${batchId}:`;
+  for (const key of syllabusContextCache.keys()) {
+    if (key.startsWith(prefix)) syllabusContextCache.delete(key);
+  }
+}
+
 /**
  * Core Buildathon Function #2: recall
- * Calls briefing(cue) before the tutor asks or explains.
+ * Calls briefing(cue) and caches per user session+cue unless forceRefresh is set.
  */
-export async function recall(user_id: string, cue: string): Promise<{ text: string; requestId: string }> {
+export async function recall(
+  user_id: string,
+  cue: string,
+  opts?: { forceRefresh?: boolean; cacheScope?: string }
+): Promise<{ text: string; requestId: string; cached: boolean }> {
+  const normalizedCue = (cue || 'math misconceptions').trim().toLowerCase();
+  const cacheKey = `${opts?.cacheScope || user_id}:${normalizedCue}`;
+  const now = Date.now();
+
+  if (!opts?.forceRefresh) {
+    const hit = briefingCache.get(cacheKey);
+    if (hit && hit.expiresAt > now) {
+      return { text: hit.text, requestId: hit.requestId, cached: true };
+    }
+  }
+
   const started = Date.now();
   const { spaceName, client: mem } = space_for(user_id);
 
   if (MODE === 'live' && mem) {
     try {
       const briefingText = await mem.briefing({
-        cue: cue || 'math misconceptions',
-        budgetChars: 1800,
+        cue: normalizedCue,
+        budgetChars: 1600,
       });
       const requestId = makeRequestId('gnf_live');
-      recordLog({
+      const text = briefingText || 'Nothing is known about this student yet.';
+      briefingCache.set(cacheKey, { text, requestId, expiresAt: now + BRIEFING_TTL_MS });
+      await recordAuditLog({
         timestamp: new Date().toISOString(),
         op: 'briefing',
         space: spaceName,
         requestId,
-        summary: `briefing(cue="${cue.slice(0, 42)}") -> ${briefingText ? `${briefingText.length} chars` : 'empty'}`,
+        summary: `briefing(cue="${normalizedCue.slice(0, 40)}") -> ${text.length} chars`,
         mode: 'live',
         latencyMs: Date.now() - started,
       });
-      return {
-        text: briefingText || 'Nothing is known about this student yet.',
-        requestId,
-      };
+      return { text, requestId, cached: false };
     } catch (err) {
       logGeniffyError('briefing', spaceName, err);
     }
   }
 
-  // Preview mode fallback (same contract as Geniffy briefing)
-  const store = ensurePreviewStore();
-  const records = store.spaces[spaceName] || [];
-  const active = records.filter((r) => r.status === 'active');
-  const cueLower = (cue || '').toLowerCase();
+  // Volatile in-memory preview fallback (no disk mirror)
+  const records = (previewSpaces.get(spaceName) || []).filter((r) => r.status === 'active');
   const prioritized = [
-    ...active.filter(
+    ...records.filter(
       (r) =>
-        cueLower &&
-        (r.topic?.toLowerCase().includes(cueLower) ||
-          r.text.toLowerCase().includes(cueLower) ||
-          cueLower.includes(r.topic?.toLowerCase() || '___'))
+        r.topic?.toLowerCase().includes(normalizedCue) ||
+        r.text.toLowerCase().includes(normalizedCue)
     ),
-    ...active.filter(
+    ...records.filter(
       (r) =>
-        !cueLower ||
-        (!r.topic?.toLowerCase().includes(cueLower) &&
-          !r.text.toLowerCase().includes(cueLower) &&
-          !cueLower.includes(r.topic?.toLowerCase() || '___'))
+        !r.topic?.toLowerCase().includes(normalizedCue) &&
+        !r.text.toLowerCase().includes(normalizedCue)
     ),
-  ];
+  ].slice(0, 8);
 
-  const unique = prioritized.slice(0, 8);
   const text =
-    unique.length === 0
+    prioritized.length === 0
       ? 'Nothing is known about this student yet.'
-      : [
-          `Student memory briefing (${spaceName}) for cue "${cue}":`,
-          ...unique.map(
-            (r) =>
-              `- [${r.createdAt.slice(0, 10)}] (${r.kind}${r.topic ? ` · ${r.topic}` : ''}) ${r.text}`
-          ),
-        ].join('\n');
+      : prioritized
+          .map((r) => `- [${r.createdAt.slice(0, 10)}] (${r.kind}${r.topic ? ` · ${r.topic}` : ''}) ${r.text}`)
+          .join('\n');
 
   const requestId = makeRequestId('prv');
-  recordLog({
+  briefingCache.set(cacheKey, { text, requestId, expiresAt: now + BRIEFING_TTL_MS });
+  await recordAuditLog({
     timestamp: new Date().toISOString(),
     op: 'briefing',
     space: spaceName,
     requestId,
-    summary: `briefing(cue="${cue.slice(0, 42)}") -> ${unique.length} active notes`,
+    summary: `briefing(cue="${normalizedCue.slice(0, 40)}") -> ${prioritized.length} active notes`,
     mode: 'preview',
     latencyMs: Date.now() - started,
   });
 
-  return { text, requestId };
+  return { text, requestId, cached: false };
 }
 
 /**
  * Core Buildathon Function #3: remember
- * Saves a student's own attempt, reasoning, topic, and date (never the model's guesses).
+ * Saves a student's own attempt/reasoning to Geniffy.
+ * In LIVE mode: does NOT write memory text anywhere locally (no Postgres text mirror, no JSON file).
+ * Returns { sourceId, memoryId (when resolved/learned), requestId }.
  */
 export async function remember(
   user_id: string,
@@ -232,14 +279,20 @@ export async function remember(
   meta?: {
     topic?: string;
     misconceptionId?: string;
-    kind?: StoredMemoryRecord['kind'];
+    kind?: MemoryItemView['kind'];
     title?: string;
     saidAt?: string;
   }
-): Promise<{ id: string; numericId?: number; sourceId: string; requestId: string; text: string }> {
+): Promise<{ id: string; memoryId: number | null; sourceId: string; requestId: string }> {
   const started = Date.now();
   const { spaceName, client: mem } = space_for(user_id);
-  const createdAt = meta?.saidAt || new Date().toISOString();
+  const rawMs = meta?.saidAt ? Date.parse(meta.saidAt) : Date.now() - 1000;
+  // Geniffy requires said_at to be in the past (never a future simulated date).
+  const safeMs = Number.isFinite(rawMs) ? Math.min(rawMs, Date.now() - 1000) : Date.now() - 1000;
+  const createdAt = new Date(safeMs).toISOString();
+
+  // Invalidate cached briefing for this student since state changed
+  invalidateSessionBriefing(user_id);
 
   if (MODE === 'live' && mem) {
     try {
@@ -255,45 +308,47 @@ export async function remember(
         },
       });
       const requestId = makeRequestId('gnf_live');
-      recordLog({
+
+      // If Geniffy already learned this source synchronously, grab its exact numeric memory ID.
+      let memoryId: number | null = null;
+      if (source.status === 'learned') {
+        const listed = await mem.memories.list({
+          limit: 10,
+          labels: meta?.misconceptionId ? { misconception: meta.misconceptionId } : undefined,
+        });
+        const exact = listed.memories.find((m: Memory) => m.source?.id === source.id);
+        if (exact) memoryId = exact.id;
+      }
+
+      await recordAuditLog({
         timestamp: new Date().toISOString(),
         op: 'memories.add',
         space: spaceName,
         requestId,
-        summary: `memories.add(source=${source.id}, topic="${meta?.topic || 'general'}")`,
+        summary: `memories.add(source=${source.id}, memId=${memoryId ?? 'pending'}, topic="${meta?.topic || 'general'}")`,
         mode: 'live',
         latencyMs: Date.now() - started,
       });
 
-      // Mirror lightweight index locally only to preserve correction linkage IDs & fast UI display
-      const store = ensurePreviewStore();
-      store.spaces[spaceName] = store.spaces[spaceName] || [];
-      const recId = `mem_${source.id}`;
-      store.spaces[spaceName].unshift({
-        id: recId,
-        text: user_message,
-        createdAt,
-        status: 'active',
-        topic: meta?.topic,
-        misconceptionId: meta?.misconceptionId,
+      return {
+        id: memoryId !== null ? String(memoryId) : `src_${source.id}`,
+        memoryId,
         sourceId: source.id,
-        kind: meta?.kind || 'attempt',
-      });
-      savePreviewStore(store);
-
-      return { id: recId, sourceId: source.id, requestId, text: user_message };
+        requestId,
+      };
     } catch (err) {
       logGeniffyError('memories.add', spaceName, err);
     }
   }
 
-  // Preview mode fallback
-  const store = ensurePreviewStore();
-  store.spaces[spaceName] = store.spaces[spaceName] || [];
+  // Volatile preview mode fallback (in-memory only, never written to disk)
+  const numericId = ++previewSeq;
   const sourceId = `src_${crypto.randomBytes(5).toString('hex')}`;
-  const recId = `mem_${crypto.randomBytes(5).toString('hex')}`;
-  const rec: StoredMemoryRecord = {
+  const recId = `mem_${numericId}`;
+  const list = previewSpaces.get(spaceName) || [];
+  list.unshift({
     id: recId,
+    numericId,
     text: user_message,
     createdAt,
     status: 'active',
@@ -301,37 +356,37 @@ export async function remember(
     misconceptionId: meta?.misconceptionId,
     sourceId,
     kind: meta?.kind || 'attempt',
-  };
-  store.spaces[spaceName].unshift(rec);
-  savePreviewStore(store);
+  });
+  previewSpaces.set(spaceName, list);
 
   const requestId = makeRequestId('prv');
-  recordLog({
+  await recordAuditLog({
     timestamp: new Date().toISOString(),
     op: 'memories.add',
     space: spaceName,
     requestId,
-    summary: `memories.add(source=${sourceId}, topic="${meta?.topic || 'general'}")`,
+    summary: `memories.add(source=${sourceId}, memId=${numericId}, topic="${meta?.topic || 'general'}")`,
     mode: 'preview',
     latencyMs: Date.now() - started,
   });
 
-  return { id: recId, sourceId, requestId, text: user_message };
+  return { id: recId, memoryId: numericId, sourceId, requestId };
 }
 
 /**
  * Core Buildathon Function #4: forget
- * Permanently erases a student's memory space ("Forget me").
+ * Permanently erases a student's memory space ("Forget me" / consent withdrawal).
  */
 export async function forget(user_id: string): Promise<{ requestId: string }> {
   const started = Date.now();
   const { spaceName } = space_for(user_id);
+  invalidateSessionBriefing(user_id);
 
   if (MODE === 'live' && client) {
     try {
       await client.forgetSpace(spaceName);
       const requestId = makeRequestId('gnf_live');
-      recordLog({
+      await recordAuditLog({
         timestamp: new Date().toISOString(),
         op: 'forgetSpace',
         space: spaceName,
@@ -340,21 +395,15 @@ export async function forget(user_id: string): Promise<{ requestId: string }> {
         mode: 'live',
         latencyMs: Date.now() - started,
       });
-      // Clean local index mirror too
-      const store = ensurePreviewStore();
-      delete store.spaces[spaceName];
-      savePreviewStore(store);
       return { requestId };
     } catch (err) {
       logGeniffyError('forgetSpace', spaceName, err);
     }
   }
 
-  const store = ensurePreviewStore();
-  delete store.spaces[spaceName];
-  savePreviewStore(store);
+  previewSpaces.delete(spaceName);
   const requestId = makeRequestId('prv');
-  recordLog({
+  await recordAuditLog({
     timestamp: new Date().toISOString(),
     op: 'forgetSpace',
     space: spaceName,
@@ -367,152 +416,182 @@ export async function forget(user_id: string): Promise<{ requestId: string }> {
 }
 
 /**
- * PS-03 Helper: correctMisconception
- * Calls mem.memories.correct(id, text) when a student masters a misconception (2 right answers in a row).
- * The earlier misconception note remains preserved in history, marked superseded.
+ * Corrects the EXACT Geniffy memory ID stored when the misconception was saved.
+ * Never guesses by substring matching a topic word or scanning unrelated memories!
+ *
+ * Resolution order in live mode:
+ *   1. Use stored numeric `targetMemoryId` directly -> mem.memories.correct(targetMemoryId, text)
+ *   2. If extraction was still pending when saved, look up ONLY by exact `m.source?.id === targetSourceId`
+ *      filtered by misconception label.
+ *   3. If neither ID exists yet, append a clearly labeled new memory instead of corrupting another memory!
  */
-export async function correctMisconception(
-  user_id: string,
-  misconceptionId: string,
-  topic: string,
-  newMasteryText: string
-): Promise<{ oldMemoryId: string; oldText: string; newText: string; requestId: string }> {
+export async function correctMisconception(params: {
+  userId: string;
+  misconceptionId: string;
+  topic: string;
+  newText: string;
+  targetMemoryId: number | null;
+  targetSourceId: string | null;
+}): Promise<{
+  oldMemoryId: string;
+  newMemoryId: number | null;
+  newSourceId: string | null;
+  requestId: string;
+  correctedExact: boolean;
+}> {
+  const { userId, misconceptionId, topic, newText, targetMemoryId, targetSourceId } = params;
   const started = Date.now();
-  const { spaceName, client: mem } = space_for(user_id);
-  const store = ensurePreviewStore();
-  store.spaces[spaceName] = store.spaces[spaceName] || [];
-
-  // Find active local index entry for this misconception
-  const oldLocal = store.spaces[spaceName].find(
-    (r) => r.status === 'active' && r.misconceptionId === misconceptionId && r.kind === 'misconception'
-  );
-  const oldText =
-    oldLocal?.text ||
-    `Active misconception recorded for ${topic} (${misconceptionId}).`;
-  const oldMemoryId = oldLocal?.id || `mem_unknown_${misconceptionId}`;
+  const { spaceName, client: mem } = space_for(userId);
   const nowIso = new Date().toISOString();
+  invalidateSessionBriefing(userId);
 
   if (MODE === 'live' && mem) {
     try {
-      // Find the matching live numeric memory ID in Geniffy so we call memories.correct(id, text)
-      const list = await mem.memories.list({ limit: 50 });
-      const matching = list.memories.find(
-        (m: Memory) =>
-          m.status === 'current' &&
-          (m.text.toLowerCase().includes(misconceptionId.replace(/_/g, ' ')) ||
-            m.text.toLowerCase().includes(topic.toLowerCase()))
-      );
-      if (matching) {
-        await mem.memories.correct(matching.id, newMasteryText);
-      } else {
-        await mem.memories.add({
-          messages: [{ role: 'user', content: newMasteryText }],
-          title: `Mastered: ${topic}`,
-          saidAt: nowIso,
-          timezone: '+05:30',
-          labels: { topic, misconception: misconceptionId, kind: 'mastered' },
+      let resolvedId: number | null = targetMemoryId;
+
+      if (resolvedId === null && targetSourceId) {
+        const listed = await mem.memories.list({
+          limit: 50,
+          labels: { misconception: misconceptionId },
         });
+        const exactMatch = listed.memories.find(
+          (m: Memory) => m.status === 'current' && m.source?.id === targetSourceId
+        );
+        if (exactMatch) resolvedId = exactMatch.id;
       }
+
+      if (resolvedId !== null) {
+        const res = await mem.memories.correct(resolvedId, newText);
+        const requestId = makeRequestId('gnf_live');
+        await recordAuditLog({
+          timestamp: nowIso,
+          op: 'memories.correct',
+          space: spaceName,
+          requestId,
+          summary: `memories.correct(id=${resolvedId}, exact=true, misc="${misconceptionId}")`,
+          mode: 'live',
+          latencyMs: Date.now() - started,
+        });
+        return {
+          oldMemoryId: String(resolvedId),
+          newMemoryId: null,
+          newSourceId: res.source.id,
+          requestId,
+          correctedExact: true,
+        };
+      }
+
+      // Safe fallback: record an explicit new mastery/override note without touching any unrelated memory
+      const added = await mem.memories.add({
+        messages: [{ role: 'user', content: newText }],
+        title: `Update: ${misconceptionId}`,
+        saidAt: nowIso,
+        timezone: '+05:30',
+        labels: { topic, misconception: misconceptionId, kind: 'mastered' },
+      });
       const requestId = makeRequestId('gnf_live');
-      recordLog({
+      await recordAuditLog({
         timestamp: nowIso,
-        op: 'memories.correct',
+        op: 'memories.add',
         space: spaceName,
         requestId,
-        summary: matching
-          ? `memories.correct(id=${matching.id}, "mastered ${misconceptionId}")`
-          : `memories.add(mastered ${misconceptionId}; no learned id yet)`,
+        summary: `memories.add(correction_note for ${misconceptionId}; exact memId not yet learned)`,
         mode: 'live',
         latencyMs: Date.now() - started,
       });
-
-      const newId = `mem_${crypto.randomBytes(5).toString('hex')}`;
-      if (oldLocal) {
-        oldLocal.status = 'superseded';
-        oldLocal.replacedBy = newId;
-      }
-      store.spaces[spaceName].unshift({
-        id: newId,
-        text: newMasteryText,
-        createdAt: nowIso,
-        status: 'active',
-        topic,
-        misconceptionId,
-        previousText: oldText,
-        kind: 'mastered',
-      });
-      savePreviewStore(store);
-
       return {
-        oldMemoryId: matching ? String(matching.id) : oldMemoryId,
-        oldText: matching ? matching.text : oldText,
-        newText: newMasteryText,
+        oldMemoryId: targetSourceId || 'pending',
+        newMemoryId: null,
+        newSourceId: added.id,
         requestId,
+        correctedExact: false,
       };
     } catch (err) {
       logGeniffyError('memories.correct', spaceName, err);
     }
   }
 
-  // Preview mode fallback: faithfully preserves the old note as superseded history!
-  const newId = `mem_${crypto.randomBytes(5).toString('hex')}`;
-  if (oldLocal) {
-    oldLocal.status = 'superseded';
-    oldLocal.replacedBy = newId;
-  }
-  store.spaces[spaceName].unshift({
-    id: newId,
-    text: newMasteryText,
+  // Volatile preview mode fallback — match ONLY exact numericId or exact sourceId
+  const list = previewSpaces.get(spaceName) || [];
+  const exact = list.find(
+    (r) =>
+      r.status === 'active' &&
+      ((targetMemoryId !== null && r.numericId === targetMemoryId) ||
+        (targetSourceId !== null && r.sourceId === targetSourceId))
+  );
+
+  const newNumericId = ++previewSeq;
+  const newSourceId = `src_${crypto.randomBytes(5).toString('hex')}`;
+  if (exact) exact.status = 'superseded';
+  list.unshift({
+    id: `mem_${newNumericId}`,
+    numericId: newNumericId,
+    text: newText,
     createdAt: nowIso,
     status: 'active',
     topic,
     misconceptionId,
-    previousText: oldText,
-    sourceId: `src_${crypto.randomBytes(5).toString('hex')}`,
+    sourceId: newSourceId,
     kind: 'mastered',
   });
-  savePreviewStore(store);
+  previewSpaces.set(spaceName, list);
 
   const requestId = makeRequestId('prv');
-  recordLog({
+  await recordAuditLog({
     timestamp: nowIso,
     op: 'memories.correct',
     space: spaceName,
     requestId,
-    summary: `memories.correct(${oldMemoryId}) -> superseded, mastered "${misconceptionId}"`,
+    summary: `memories.correct(id=${exact ? exact.numericId : 'none'}, exact=${Boolean(exact)})`,
     mode: 'preview',
     latencyMs: Date.now() - started,
   });
 
-  return { oldMemoryId, oldText, newText: newMasteryText, requestId };
+  return {
+    oldMemoryId: exact ? String(exact.numericId) : 'none',
+    newMemoryId: newNumericId,
+    newSourceId,
+    requestId,
+    correctedExact: Boolean(exact),
+  };
 }
 
 /**
- * PS-03 Helper: addBatchSyllabusFile
- * Calls memories.addFile() ONCE in the shared batch space (batch_10a_foundation).
+ * Uploads syllabus file to the batch's shared Geniffy space via memories.addFile().
+ * Metadata only is stored in Postgres `syllabus_files`.
  */
 export async function addBatchSyllabusFile(
+  batchId: string,
   filename: string,
   buffer: Buffer,
-  mimeType = 'text/plain'
+  mimeType = 'text/plain',
+  uploadedBy: string
 ): Promise<{ sourceId: string; requestId: string; summary: string; filename: string }> {
   const started = Date.now();
-  const { spaceName, client: mem } = space_for(BATCH_SPACE_ID);
-  const textContent = buffer.toString('utf-8');
-  const summary = textContent.slice(0, 600).trim();
+  const safeBatch = batchId || DEFAULT_BATCH_ID;
+  const { spaceName, client: mem } = space_for(safeBatch);
+  const summary = buffer.toString('utf-8').slice(0, 600).trim();
   const uploadedAt = new Date().toISOString();
+
+  invalidateSyllabusCache(safeBatch);
 
   if (MODE === 'live' && mem) {
     try {
       const blob = new Blob([new Uint8Array(buffer)], { type: mimeType });
       const source = await mem.memories.addFile(blob, {
         filename,
-        title: `Batch 10A Syllabus: ${filename}`,
-        externalId: `syllabus_${BATCH_SPACE_ID}_${filename.replace(/[^a-zA-Z0-9._-]/g, '_')}`,
-        labels: { kind: 'syllabus', batch: BATCH_SPACE_ID },
+        title: `Syllabus (${safeBatch}): ${filename}`,
+        externalId: `syllabus_${safeBatch}_${filename.replace(/[^a-zA-Z0-9._-]/g, '_')}`,
+        labels: { kind: 'syllabus', batch: safeBatch },
       });
       const requestId = makeRequestId('gnf_live');
-      recordLog({
+      const db = getDb();
+      await db.query(
+        `INSERT INTO syllabus_files (batch_id, filename, source_id, uploaded_by, summary)
+         VALUES ($1,$2,$3,$4,$5)`,
+        [safeBatch, filename, source.id, uploadedBy, summary]
+      );
+      await recordAuditLog({
         timestamp: uploadedAt,
         op: 'memories.addFile',
         space: spaceName,
@@ -521,11 +600,6 @@ export async function addBatchSyllabusFile(
         mode: 'live',
         latencyMs: Date.now() - started,
       });
-
-      const store = ensurePreviewStore();
-      store.files[spaceName] = { filename, text: textContent, uploadedAt, sourceId: source.id };
-      savePreviewStore(store);
-
       return { sourceId: source.id, requestId, summary, filename };
     } catch (err) {
       logGeniffyError('memories.addFile', spaceName, err);
@@ -533,23 +607,25 @@ export async function addBatchSyllabusFile(
   }
 
   const sourceId = `src_file_${crypto.randomBytes(4).toString('hex')}`;
-  const store = ensurePreviewStore();
-  store.files[spaceName] = { filename, text: textContent, uploadedAt, sourceId };
-  store.spaces[spaceName] = [
-    {
-      id: `mem_syl_${crypto.randomBytes(4).toString('hex')}`,
-      text: `Shared batch syllabus uploaded (${filename}): ${summary.slice(0, 260)}...`,
-      createdAt: uploadedAt,
-      status: 'active',
-      topic: 'syllabus',
-      sourceId,
-      kind: 'syllabus',
-    },
-  ];
-  savePreviewStore(store);
+  previewSyllabusText.set(safeBatch, {
+    filename,
+    text: buffer.toString('utf-8'),
+    uploadedAt,
+    sourceId,
+  });
+  try {
+    const db = getDb();
+    await db.query(
+      `INSERT INTO syllabus_files (batch_id, filename, source_id, uploaded_by, summary)
+       VALUES ($1,$2,$3,$4,$5)`,
+      [safeBatch, filename, sourceId, uploadedBy, summary]
+    );
+  } catch {
+    // non-fatal
+  }
 
   const requestId = makeRequestId('prv');
-  recordLog({
+  await recordAuditLog({
     timestamp: uploadedAt,
     op: 'memories.addFile',
     space: spaceName,
@@ -558,55 +634,88 @@ export async function addBatchSyllabusFile(
     mode: 'preview',
     latencyMs: Date.now() - started,
   });
-
   return { sourceId, requestId, summary, filename };
 }
 
-export function getBatchSyllabusInfo(): {
+export async function getBatchSyllabusInfo(batchId: string): Promise<{
   loaded: boolean;
   filename: string | null;
   summary: string;
   uploadedAt: string | null;
-} {
-  const store = ensurePreviewStore();
-  const f = store.files[BATCH_SPACE_ID];
-  if (!f) {
+}> {
+  try {
+    const db = getDb();
+    const res = await db.query<{ filename: string; summary: string; uploaded_at: Date }>(
+      `SELECT filename, summary, uploaded_at
+       FROM syllabus_files
+       WHERE batch_id = $1
+       ORDER BY uploaded_at DESC
+       LIMIT 1`,
+      [batchId]
+    );
+    const row = res.rows[0];
+    if (!row) return { loaded: false, filename: null, summary: '', uploadedAt: null };
+    return {
+      loaded: true,
+      filename: row.filename,
+      summary: row.summary,
+      uploadedAt: row.uploaded_at.toISOString(),
+    };
+  } catch {
     return { loaded: false, filename: null, summary: '', uploadedAt: null };
   }
-  return {
-    loaded: true,
-    filename: f.filename,
-    summary: f.text.slice(0, 600),
-    uploadedAt: f.uploadedAt,
-  };
-}
-
-export async function getBatchSyllabusContext(topicCue: string): Promise<string> {
-  const { client: mem } = space_for(BATCH_SPACE_ID);
-  if (MODE === 'live' && mem) {
-    try {
-      const ctx = await mem.context(`syllabus notes for ${topicCue}`, { limit: 3 });
-      if (ctx) return ctx;
-    } catch {
-      // fall through to local text preview
-    }
-  }
-  const f = getBatchSyllabusInfo();
-  if (!f.loaded) return 'No shared batch syllabus uploaded yet.';
-  return `Shared syllabus (${f.filename}):\n${f.summary}`;
 }
 
 /**
- * Visible "What do you remember?" inspection helper: calls context().
+ * Fetches syllabus context ONCE per batch+topic and caches it in memory.
+ */
+export async function getBatchSyllabusContext(batchId: string, topicCue: string): Promise<string> {
+  const safeBatch = batchId || DEFAULT_BATCH_ID;
+  const normalizedTopic = (topicCue || 'general').trim().toLowerCase();
+  const key = `${safeBatch}:${normalizedTopic}`;
+  const now = Date.now();
+  const hit = syllabusContextCache.get(key);
+  if (hit && hit.expiresAt > now) return hit.text;
+
+  const { client: mem } = space_for(safeBatch);
+  if (MODE === 'live' && mem) {
+    try {
+      const ctx = await mem.context(`syllabus notes for ${normalizedTopic}`, { limit: 3 });
+      if (ctx) {
+        const capped = ctx.slice(0, 1200);
+        syllabusContextCache.set(key, { text: capped, expiresAt: now + SYLLABUS_TTL_MS });
+        return capped;
+      }
+    } catch {
+      // fall back to DB summary metadata
+    }
+  }
+
+  const preview = previewSyllabusText.get(safeBatch);
+  if (preview) {
+    const capped = `Shared syllabus (${preview.filename}):\n${preview.text.slice(0, 1000)}`;
+    syllabusContextCache.set(key, { text: capped, expiresAt: now + SYLLABUS_TTL_MS });
+    return capped;
+  }
+
+  const info = await getBatchSyllabusInfo(safeBatch);
+  const text = info.loaded
+    ? `Shared syllabus (${info.filename}):\n${info.summary.slice(0, 1000)}`
+    : 'No shared batch syllabus uploaded yet.';
+  syllabusContextCache.set(key, { text, expiresAt: now + SYLLABUS_TTL_MS });
+  return text;
+}
+
+/**
+ * "What do you remember?" inspector helper.
+ * In live mode, reads directly from Geniffy — NEVER merges with a local mirror of memory text.
  */
 export async function getMemoryContext(
   user_id: string,
   question: string
-): Promise<{ contextText: string; items: StoredMemoryRecord[]; requestId: string }> {
+): Promise<{ contextText: string; items: MemoryItemView[]; requestId: string }> {
   const started = Date.now();
   const { spaceName, client: mem } = space_for(user_id);
-  const store = ensurePreviewStore();
-  const localItems = store.spaces[spaceName] || [];
 
   if (MODE === 'live' && mem) {
     try {
@@ -618,7 +727,7 @@ export async function getMemoryContext(
         mem.memories.list({ limit: 50 }),
       ]);
       const requestId = makeRequestId('gnf_live');
-      recordLog({
+      await recordAuditLog({
         timestamp: new Date().toISOString(),
         op: 'context',
         space: spaceName,
@@ -628,17 +737,12 @@ export async function getMemoryContext(
         latencyMs: Date.now() - started,
       });
 
-      const liveRecords: StoredMemoryRecord[] = livePage.memories.map((m: Memory) => {
-        const lower = m.text.toLowerCase();
-        const isMastered = lower.includes('mastered') || lower.includes('retired');
-        const isMisconception =
-          !isMastered &&
-          (lower.includes('wrong') ||
-            lower.includes('incorrect') ||
-            lower.includes('misconception') ||
-            lower.includes('added denominators') ||
-            lower.includes('forgot') ||
-            lower.includes('dropped'));
+      const items: MemoryItemView[] = livePage.memories.map((m: Memory) => {
+        const labelKind = m.source?.labels?.kind;
+        const kind: MemoryItemView['kind'] =
+          labelKind === 'mastered' || labelKind === 'misconception' || labelKind === 'attempt'
+            ? labelKind
+            : 'note';
         return {
           id: `gnf_${m.id}`,
           numericId: m.id,
@@ -648,17 +752,13 @@ export async function getMemoryContext(
           topic: m.source?.labels?.topic || undefined,
           misconceptionId: m.source?.labels?.misconception || undefined,
           sourceId: m.source?.id || undefined,
-          kind: isMastered ? 'mastered' : isMisconception ? 'misconception' : 'attempt',
+          kind,
         };
       });
 
-      // Preserve any locally-recorded superseded notes from correct() so the audit timeline stays visible
-      const supersededHistory = localItems.filter((r) => r.status === 'superseded');
-      const combined = liveRecords.length > 0 ? [...liveRecords, ...supersededHistory] : localItems;
-
       return {
         contextText: contextText || 'Nothing is known about this student yet.',
-        items: combined,
+        items,
         requestId,
       };
     } catch (err) {
@@ -666,9 +766,9 @@ export async function getMemoryContext(
     }
   }
 
-  const requestId = makeRequestId('prv');
-  const active = localItems.filter((r) => r.status === 'active');
-  const superseded = localItems.filter((r) => r.status !== 'active');
+  const local = previewSpaces.get(spaceName) || [];
+  const active = local.filter((r) => r.status === 'active');
+  const superseded = local.filter((r) => r.status !== 'active');
   const contextText =
     active.length === 0 && superseded.length === 0
       ? 'Nothing is known about this student yet.'
@@ -676,15 +776,12 @@ export async function getMemoryContext(
           `Active memories (${active.length}):`,
           ...active.map((r) => `• [${r.createdAt.slice(0, 10)}] (${r.kind}) ${r.text}`),
           ...(superseded.length > 0
-            ? [
-                '',
-                `Superseded / History (${superseded.length}):`,
-                ...superseded.map((r) => `• [RETIRED] ${r.text}`),
-              ]
+            ? [`\nSuperseded / History (${superseded.length}):`, ...superseded.map((r) => `• [RETIRED] ${r.text}`)]
             : []),
         ].join('\n');
 
-  recordLog({
+  const requestId = makeRequestId('prv');
+  await recordAuditLog({
     timestamp: new Date().toISOString(),
     op: 'context',
     space: spaceName,
@@ -694,18 +791,29 @@ export async function getMemoryContext(
     latencyMs: Date.now() - started,
   });
 
-  return { contextText, items: localItems, requestId };
+  return {
+    contextText,
+    items: local.map((r) => ({
+      id: r.id,
+      numericId: r.numericId,
+      text: r.text,
+      createdAt: r.createdAt,
+      status: r.status,
+      topic: r.topic,
+      misconceptionId: r.misconceptionId,
+      sourceId: r.sourceId,
+      kind: r.kind,
+    })),
+    requestId,
+  };
 }
 
-/**
- * Wait helper for official test script.
- */
 export async function waitForSource(user_id: string, sourceId: string): Promise<Source | null> {
   const { spaceName, client: mem } = space_for(user_id);
   if (MODE === 'live' && mem) {
     const started = Date.now();
     const res = await mem.sources.wait(sourceId, { timeoutMs: 60000 });
-    recordLog({
+    await recordAuditLog({
       timestamp: new Date().toISOString(),
       op: 'sources.wait',
       space: spaceName,

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400">
+  <defs>
+    <pattern id="lines" width="400" height="32" patternUnits="userSpaceOnUse">
+      <line x1="0" y1="31" x2="400" y2="31" stroke="#e4ddd0" stroke-width="1"/>
+    </pattern>
+    <clipPath id="sheet-rect">
+      <rect x="4" y="4" width="392" height="392"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#sheet-rect)">
+    <rect x="4" y="4" width="392" height="392" fill="#f4f0e8"/>
+    <rect x="4" y="4" width="392" height="392" fill="url(#lines)"/>
+    <line x1="50" y1="4" x2="50" y2="396" stroke="#e8b8b8" stroke-width="1.5"/>
+
+    <text x="64" y="54" font-family="Georgia, serif" font-size="12" font-weight="700" fill="#9a6b2f" letter-spacing="1.5">MATH NOTEBOOK · #03</text>
+    <text x="348" y="54" font-family="Georgia, serif" font-size="12" fill="#94a3b8" text-anchor="end">Day 1</text>
+
+    <text x="64" y="120" font-family="Georgia, serif" font-size="34" font-weight="700" fill="#334155">1/2 + 1/3 = 2/5</text>
+    <line x1="60" y1="110" x2="316" y2="106" stroke="#dc2626" stroke-width="3.5" stroke-linecap="round"/>
+    <line x1="64" y1="116" x2="308" y2="112" stroke="#dc2626" stroke-width="1.5" stroke-linecap="round" opacity="0.6"/>
+
+    <text x="64" y="156" font-family="Georgia, serif" font-size="13" font-style="italic" fill="#dc2626">"Wait… I just added the bottoms!"</text>
+
+    <text x="64" y="216" font-family="Georgia, serif" font-size="22" font-weight="700" fill="#1e293b">Crumple this mistake.</text>
+    <text x="64" y="246" font-family="Georgia, serif" font-size="15" fill="#475569">Tossing it won’t fix it.</text>
+    <text x="64" y="270" font-family="Georgia, serif" font-size="15" font-weight="700" fill="#b45309">Smriti remembers why it happened.</text>
+
+    <rect x="64" y="298" width="290" height="54" rx="10" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1.5"/>
+    <text x="80" y="321" font-family="Georgia, serif" font-size="13" font-weight="700" fill="#065f46">✓ Better way (LCM):</text>
+    <text x="80" y="341" font-family="Georgia, serif" font-size="16" font-weight="700" fill="#047857">3/6 + 2/6 = 5/6</text>
+
+    <text x="64" y="378" font-family="Georgia, serif" font-size="11" fill="#94a3b8">Hold &amp; drag to crumple me</text>
+  </g>
+</svg>

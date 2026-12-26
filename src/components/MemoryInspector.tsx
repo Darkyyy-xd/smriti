@@ -1,7 +1,8 @@
 import React from 'react';
-import { Trash2, RefreshCw, Shield, History, Terminal, BookOpen } from 'lucide-react';
+import { Trash2, RefreshCw, Shield, History, BookOpen, Sparkles, CheckCircle2 } from 'lucide-react';
 import { Language, MemoryInspectData } from '../types';
 import { copy } from '../i18n';
+import { formatClassNotes, formatNoteText, formatStudentSummary } from '../utils/humanizeNotes';
 
 interface MemoryInspectorProps {
   language: Language;
@@ -17,6 +18,8 @@ export const MemoryInspector: React.FC<MemoryInspectorProps> = ({
   onForget,
 }) => {
   const t = copy[language];
+  const summaryBullets = formatStudentSummary(data.briefing, data.items);
+  const classNotes = formatClassNotes(data.batchSyllabusContext);
 
   async function handleForgetClick() {
     if (window.confirm(t.forgetConfirm)) {
@@ -26,34 +29,33 @@ export const MemoryInspector: React.FC<MemoryInspectorProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-[#e6e1d6] bg-white p-6 shadow-xs">
+      <div className="flex flex-col items-start justify-between gap-4 rounded-2xl border border-[#e6e1d6] bg-white p-4 shadow-xs sm:flex-row sm:p-6">
         <div>
-          <div className="flex items-center gap-2">
-            <Shield className="h-4 w-4 text-emerald-700" />
-            <span className="font-mono-code text-xs font-semibold text-emerald-800">
-              {data.spaceName}
+          <div className="flex items-center gap-2 text-emerald-700">
+            <Shield className="h-4 w-4" />
+            <span className="text-xs font-semibold">
+              {language === 'bn' ? 'শুধুমাত্র তোমার অ্যাকাউন্টের জন্য সংরক্ষিত' : 'Private to your account'}
             </span>
           </div>
-          <h2 className="font-display mt-1.5 text-2xl font-bold text-[#171717]">
+          <h2 className="font-display mt-1.5 text-xl font-bold text-[#171717] sm:text-2xl">
             {t.memoryTitle}
           </h2>
-          <p className="mt-1 max-w-2xl text-sm text-[#64748b]">{t.memorySubtitle}</p>
+          <p className="mt-1 max-w-2xl text-xs text-[#64748b] sm:text-sm">{t.memorySubtitle}</p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <button
             type="button"
             onClick={onRefresh}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#d8d0c0] bg-[#faf8f4] px-3 py-2 text-xs font-semibold text-[#334155] transition hover:bg-[#ece7dc]"
+            className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#d8d0c0] bg-[#faf8f4] px-3 py-2 text-xs font-semibold text-[#334155] transition hover:bg-[#ece7dc] sm:flex-none"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
+            {language === 'bn' ? 'রিফ্রেশ' : 'Refresh'}
           </button>
           <button
             type="button"
             onClick={handleForgetClick}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-600 hover:text-white"
+            className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-600 hover:text-white sm:flex-none"
           >
             <Trash2 className="h-3.5 w-3.5" />
             {t.forgetBtn}
@@ -62,29 +64,40 @@ export const MemoryInspector: React.FC<MemoryInspectorProps> = ({
       </div>
 
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left: Briefing + Memory timeline with correction history */}
-        <div className="space-y-4 lg:col-span-7">
-          {/* Live briefing() output */}
+        <div className="space-y-4 lg:col-span-8">
+          {/* Human-friendly Tutor Summary */}
           <div className="rounded-2xl border border-[#e6e1d6] bg-white p-5 shadow-xs">
-            <div className="mb-2 flex items-center justify-between">
+            <div className="mb-3 flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-[#b45309]" />
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#64748b]">
-                briefing(cue) — Live Tutor Input
+                {language === 'bn'
+                  ? 'তোমার টিউটর এখন যা মনে রেখেছে'
+                  : 'What your tutor remembers right now'}
               </h3>
-              <span className="font-mono-code rounded bg-[#faf8f4] px-2 py-0.5 text-[11px] text-[#475569]">
-                mode: {data.memoryMode}
-              </span>
             </div>
-            <pre className="subtle-scroll max-h-44 overflow-auto whitespace-pre-wrap rounded-xl border border-[#ece7dc] bg-[#faf8f4] p-3.5 font-mono-code text-xs leading-relaxed text-[#1e293b]">
-              {data.briefing || t.emptyMemory}
-            </pre>
+
+            {summaryBullets.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#d8d0c0] bg-[#faf8f4] p-4 text-sm text-[#64748b]">
+                {t.emptyMemory}
+              </div>
+            ) : (
+              <ul className="space-y-2.5 rounded-xl border border-[#ece7dc] bg-[#faf8f4] p-4">
+                {summaryBullets.map((line, i) => (
+                  <li key={i} className="flex items-start gap-2.5 text-sm leading-relaxed text-[#1e293b]">
+                    <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-[#b45309]" />
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
-          {/* Memory items with audit/correction history */}
+          {/* Saved Notes & Progress */}
           <div className="rounded-2xl border border-[#e6e1d6] bg-white p-5 shadow-xs">
             <div className="mb-3 flex items-center gap-2">
               <History className="h-4 w-4 text-[#b45309]" />
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#64748b]">
-                Memory Records &amp; Correction History ({data.items.length})
+                {language === 'bn' ? 'সংরক্ষিত নোট ও অগ্রগতি' : 'Saved Notes & Progress'} ({data.items.length})
               </h3>
             </div>
 
@@ -93,14 +106,30 @@ export const MemoryInspector: React.FC<MemoryInspectorProps> = ({
                 {t.emptyMemory}
               </div>
             ) : (
-              <div className="space-y-2.5">
-                {data.items.map((item) => {
-                  const isSuperseded = item.status === 'superseded';
+              <div data-stagger className="in space-y-2.5">
+                {data.items.map((item, idx) => {
+                  const isSuperseded = item.status === 'superseded' || item.status === 'corrected';
                   const isMastered = item.kind === 'mastered';
+                  const badgeText = isSuperseded
+                    ? language === 'bn'
+                      ? 'পুরোনো'
+                      : 'Past'
+                    : isMastered
+                    ? language === 'bn'
+                      ? 'আয়ত্ত'
+                      : 'Mastered'
+                    : item.kind === 'misconception'
+                    ? language === 'bn'
+                      ? 'অনুশীলনের বিষয়'
+                      : 'Focus area'
+                    : language === 'bn'
+                    ? 'অনুশীলন'
+                    : 'Practice';
                   return (
                     <div
                       key={item.id}
-                      className={`rounded-xl border p-3.5 text-xs ${
+                      style={{ '--i': Math.min(idx, 8) } as React.CSSProperties}
+                      className={`smriti-card-hover rounded-xl border p-3.5 text-xs ${
                         isMastered
                           ? 'border-emerald-200 bg-emerald-50/70'
                           : isSuperseded
@@ -123,15 +152,15 @@ export const MemoryInspector: React.FC<MemoryInspectorProps> = ({
                                 : 'bg-[#1e293b] text-white'
                             }`}
                           >
-                            {isSuperseded ? 'RETIRED · HISTORY' : item.kind}
+                            {badgeText}
                           </span>
                           {item.topic && (
-                            <span className="font-mono-code text-[11px] text-[#64748b]">
+                            <span className="text-[11px] font-medium capitalize text-[#64748b]">
                               {item.topic}
                             </span>
                           )}
                         </div>
-                        <span className="font-mono-code text-[10px] text-[#64748b]">
+                        <span className="text-[10px] text-[#64748b]">
                           {item.createdAt.slice(0, 10)}
                         </span>
                       </div>
@@ -141,15 +170,8 @@ export const MemoryInspector: React.FC<MemoryInspectorProps> = ({
                           isSuperseded ? 'line-through decoration-slate-400' : ''
                         }`}
                       >
-                        {item.text}
+                        {formatNoteText(item.text)}
                       </p>
-
-                      {item.previousText && (
-                        <p className="mt-2 border-t border-emerald-200/80 pt-1.5 text-[11px] text-emerald-900">
-                          <strong>{t.correctionHistoryLabel}:</strong>{' '}
-                          <span className="line-through opacity-75">{item.previousText}</span>
-                        </p>
-                      )}
                     </div>
                   );
                 })}
@@ -158,49 +180,34 @@ export const MemoryInspector: React.FC<MemoryInspectorProps> = ({
           </div>
         </div>
 
-        {/* Right: Shared batch context + Server API trace log */}
-        <div className="space-y-4 lg:col-span-5">
-          {/* Shared Batch Syllabus Context */}
+        {/* Shared Class Study Notes */}
+        <div className="space-y-4 lg:col-span-4">
           <div className="rounded-2xl border border-[#e6e1d6] bg-white p-5 shadow-xs">
-            <div className="mb-2 flex items-center gap-2">
+            <div className="mb-3 flex items-center gap-2">
               <BookOpen className="h-4 w-4 text-[#b45309]" />
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#64748b]">
                 {t.batchContextTitle}
               </h3>
             </div>
-            <pre className="subtle-scroll max-h-40 overflow-auto whitespace-pre-wrap rounded-xl border border-[#ece7dc] bg-[#faf8f4] p-3 font-mono-code text-[11px] leading-relaxed text-[#334155]">
-              {data.batchSyllabusContext}
-            </pre>
-          </div>
 
-          {/* API Request Trace */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 text-slate-100 shadow-sm">
-            <div className="mb-3 flex items-center gap-2 text-amber-300">
-              <Terminal className="h-4 w-4" />
-              <h3 className="text-xs font-bold uppercase tracking-wider">{t.requestLogTitle}</h3>
-            </div>
-            <div className="subtle-scroll max-h-80 space-y-2 overflow-auto">
-              {data.logs.length === 0 ? (
-                <p className="font-mono-code text-xs text-slate-400">No calls recorded yet.</p>
-              ) : (
-                data.logs.map((log, i) => (
-                  <div
-                    key={`${log.requestId}-${i}`}
-                    className="rounded-lg border border-slate-700/80 bg-slate-800/70 p-2.5 font-mono-code text-[11px]"
+            {classNotes.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-[#d8d0c0] bg-[#faf8f4] p-4 text-xs text-[#64748b]">
+                {language === 'bn'
+                  ? 'তোমার শিক্ষক এখনো ক্লাস নোট আপলোড করেননি।'
+                  : 'Your teacher has not uploaded class notes yet.'}
+              </p>
+            ) : (
+              <ul className="subtle-scroll max-h-96 space-y-2.5 overflow-auto pr-1">
+                {classNotes.map((note, i) => (
+                  <li
+                    key={i}
+                    className="rounded-xl border border-[#ece7dc] bg-[#faf8f4] p-3 text-xs leading-relaxed text-[#334155]"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-emerald-300">{log.op}</span>
-                      <span className="text-[10px] text-slate-400">{log.latencyMs}ms</span>
-                    </div>
-                    <p className="mt-1 text-slate-200">{log.summary}</p>
-                    <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
-                      <span>{log.space}</span>
-                      <span>{log.requestId}</span>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
+                    {note}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       </div>

@@ -14,8 +14,8 @@ export const BeforeAfterModal: React.FC<BeforeAfterModalProps> = ({ open, onClos
   const t = copy[language];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs">
-      <div className="animate-fade-up w-full max-w-3xl rounded-2xl border border-[#e6e1d6] bg-[#faf8f4] p-6 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-xs sm:p-4">
+      <div className="animate-fade-up max-h-[90dvh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-[#e6e1d6] bg-[#faf8f4] p-4 shadow-2xl sm:p-6">
         <div className="mb-5 flex items-start justify-between gap-4">
           <div>
             <span className="text-xs font-bold uppercase tracking-wider text-[#b45309]">
@@ -64,28 +64,29 @@ export const BeforeAfterModal: React.FC<BeforeAfterModalProps> = ({ open, onClos
             </div>
             <ul className="space-y-2.5 text-xs leading-relaxed text-emerald-950">
               <li>
-                <strong>Day 1 (Save):</strong> Saves Arjun’s reasoning + date into isolated space <code className="rounded bg-emerald-100 px-1">student_arjun_das</code>.
+                <strong>Day 1 (Practice):</strong> Saves the student’s explanation privately so the tutor knows how they think.
               </li>
               <li>
-                <strong>Day 4 (Return & Retrieve):</strong> <code className="rounded bg-emerald-100 px-1">briefing("fractions")</code> pulls the exact mistake into <code className="rounded bg-emerald-100 px-1">&lt;memory&gt;</code>. Tutor opens with <code className="rounded bg-emerald-100 px-1">1/4 + 1/3</code>!
+                <strong>Later session (Review):</strong> Picks up the exact mistake and starts with a targeted follow-up question.
               </li>
               <li>
-                <strong>After 2 right answers (Continue):</strong> Calls <code className="rounded bg-emerald-100 px-1">correct()</code> to retire the mistake — history stays intact, question stops coming back.
+                <strong>After mastery:</strong> 2 right answers with clear reasoning plus spaced check-ins mark it mastered so it stops repeating.
               </li>
               <li>
-                <strong>Teacher (Batch 10A):</strong> Instant cluster view + 45-min tomorrow’s lesson plan from real misconceptions.
+                <strong>Teacher view:</strong> Instant class breakdown + tomorrow’s 45-min lesson plan from real mistakes.
               </li>
             </ul>
           </div>
         </div>
 
-        <div className="mt-5 flex items-center justify-between rounded-xl border border-[#e6e1d6] bg-white px-4 py-3 text-xs text-[#475569]">
+        <div className="mt-5 flex flex-col items-start justify-between gap-3 rounded-xl border border-[#e6e1d6] bg-white px-4 py-3 text-xs text-[#475569] sm:flex-row sm:items-center">
           <span>
             Who it helps: <strong>Madhyamik, HS, WBJEE, JEE &amp; NEET students</strong> + coaching teachers managing 60-student batches.
           </span>
           <button
+            type="button"
             onClick={onClose}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#1e293b] px-3 py-1.5 font-semibold text-white hover:bg-[#0f172a]"
+            className="inline-flex min-h-[38px] w-full shrink-0 items-center justify-center gap-1 rounded-lg bg-[#1e293b] px-4 py-2 font-semibold text-white hover:bg-[#0f172a] sm:w-auto sm:px-3 sm:py-1.5"
           >
             Try live demo <ArrowRight className="h-3.5 w-3.5" />
           </button>
