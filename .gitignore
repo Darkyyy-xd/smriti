@@ -1,20 +1,44 @@
 # Dependencies
 node_modules/
 
-# Secrets - NEVER commit API keys
+# Secrets & environment variables — NEVER commit keys or secrets
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+*.pem
+*.key
+*-jwt.txt
+completion-jwt.txt
+
+# Cloudflare / Wrangler local state & cache
+.wrangler/
 
 # Build outputs
 dist/
+dist-server/
+dist-worker/
 build/
+coverage/
 
-# Local runtime state (test preview data)
+# Local runtime state & databases
 server/data/
+*.sqlite
+*.sqlite3
+*.db
+*.db-shm
+*.db-wal
+
+# Logs
 *.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# OS & editor files
 .DS_Store
-
-#file
-dist-worker/completion-jwt.txt
-
+Thumbs.db
+.vscode/
+.idea/

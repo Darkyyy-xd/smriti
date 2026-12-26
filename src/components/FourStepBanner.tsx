@@ -36,7 +36,7 @@ export const FourStepBanner: React.FC<FourStepBannerProps> = ({
         <div className="flex items-center gap-2">
           <span className="inline-flex h-2 w-2 rounded-full bg-amber-500" />
           <span className="text-xs font-bold uppercase tracking-wider text-[#64748b]">
-            Geniffy Core Loop · Save → Return → Retrieve → Continue
+            Learning Journey · Practice → Return → Recall → Master
           </span>
         </div>
         {canSimulateReturn && onSimulateReturn && (
